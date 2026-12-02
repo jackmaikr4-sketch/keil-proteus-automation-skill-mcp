@@ -20,3 +20,7 @@ foreach($app in @('keil','proteus')){
 }
 [IO.File]::WriteAllText($cfg,$text,[Text.UTF8Encoding]::new($false))
 Write-Output 'Registered keil-mcp and proteus-mcp. Reload Codex MCP connections or restart Codex.'
+
+$skillDirectory = Join-Path $codexDir 'skills/keil-proteus-automation'
+New-Item -ItemType Directory -Force -Path $skillDirectory | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'skill/SKILL.md') -Destination (Join-Path $skillDirectory 'SKILL.md') -Force

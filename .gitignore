@@ -10,3 +10,10 @@ config.json
 .env
 .env.*
 !.env.example
+tia-portal/
+releases/
+tools/
+undefined/
+config.json.backup-*
+*.before-*.bak
+scripts/matlab-smoke.mjs

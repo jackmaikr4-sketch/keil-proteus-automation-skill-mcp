@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test dist/tests/*.test.js",
+    "test": "npm run build && node scripts/test.mjs",
     "keil": "node dist/src/server.js keil",
     "proteus": "node dist/src/server.js proteus",
-    "doctor": "node dist/src/doctor.js"
+    "doctor": "node dist/src/doctor.js",
+    "format": "prettier --config .prettierrc.json --write \"src/**/*.{ts,mjs}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs}\"",
+    "format:check": "prettier --config .prettierrc.json --check \"src/**/*.{ts,mjs}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs}\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.31.0",
@@ -18,6 +20,7 @@
   },
   "devDependencies": {
     "@types/node": "24.10.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "prettier": "3.6.2"
   }
 }
