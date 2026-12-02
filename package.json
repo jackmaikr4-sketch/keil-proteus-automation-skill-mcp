@@ -1,17 +1,14 @@
 {
   "name": "keil-proteus-mcp",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node scripts/test.mjs",
+    "test": "npm run build && node --test dist/tests/*.test.js",
     "keil": "node dist/src/server.js keil",
     "proteus": "node dist/src/server.js proteus",
-    "doctor": "node dist/src/doctor.js",
-    "configure": "node scripts/configure.mjs",
-    "format": "prettier --write \"src/**/*.{ts,mjs}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,mjs}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs}\""
+    "doctor": "node dist/src/doctor.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.31.0",
@@ -21,16 +18,6 @@
   },
   "devDependencies": {
     "@types/node": "24.10.1",
-    "typescript": "5.9.3",
-    "prettier": "3.6.2"
-  },
-  "license": "MIT",
-  "description": "Local Windows MCP servers for Keil C51 builds and Proteus simulation automation",
-  "engines": {
-    "node": ">=22"
-  },
-  "repository": {
-    "url": "https://github.com/jackmaikr4-sketch/keil-proteus-automation-skill-mcp.git",
-    "type": "git"
+    "typescript": "5.9.3"
   }
 }
