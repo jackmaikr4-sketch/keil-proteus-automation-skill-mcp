@@ -6,7 +6,7 @@ import iconv from 'iconv-lite';
 import { ROOT, allowed, hash, run, ARTIFACTS, id } from '../src/common.js';
 import { decode, sourceReplace, sourceRead, buildOutcome, checkArtifact } from '../src/keil.js';
 import { stateFromMenus, noDialog } from '../src/proteus.js';
-const TEST_ROOT = process.env.EDA_MCP_TEST_ROOT!;
+const testRoot = process.env.EDA_MCP_TEST_ROOT || path.join(ROOT, 'examples');
 test('build errors, warnings and missing summary are distinguished', () => {
   assert.equal(buildOutcome(0, '0 Error(s), 0 Warning(s)', false).success, true);
   assert.equal(buildOutcome(1, '0 Error(s), 1 Warning(s)', false).success, true);
@@ -26,7 +26,7 @@ test('unknown simulation state is not success', () => {
   assert.equal(stateFromMenus(m(false, true)), 'paused');
 });
 test('encoding, backup and stale edit protection on Chinese/space path', async () => {
-  const dir = path.join(TEST_ROOT, '测试 source');
+  const dir = path.join(testRoot, '测试 source');
   await fs.mkdir(dir, { recursive: true });
   const f = path.join(dir, 'test.c');
   const original = iconv.encode('// 中文\r\nint value=1;\r\n', 'gbk');
@@ -54,7 +54,7 @@ test('failed build receipts and modified artifacts are rejected', async () => {
   const receipt = path.join(ARTIFACTS, `build-${buildId}.json`);
   await fs.writeFile(receipt, JSON.stringify({ success: false, artifactVerified: false }));
   await assert.rejects(checkArtifact(buildId), /no verified/);
-  const file = path.join(TEST_ROOT, 'test-stale.hex');
+  const file = path.join(testRoot, 'test-stale.hex');
   await fs.writeFile(file, ':00000001FF\n');
   await fs.writeFile(
     receipt,

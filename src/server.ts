@@ -8,7 +8,7 @@ import * as ui from './desktop.js';
 import * as proteus from './proteus.js';
 const app = process.argv[2];
 if (app !== 'keil' && app !== 'proteus') throw new Error('Usage: server.js keil|proteus');
-const server = new McpServer({ name: `${app}-mcp`, version: '0.1.0' });
+const server = new McpServer({ name: `${app}-mcp`, version: '0.4.0' });
 const file = z.string().describe('Absolute file path inside configured allowedRoots');
 const pid = z.number().int().positive().optional();
 function tool(
@@ -96,6 +96,20 @@ if (app === 'keil') {
   );
 } else {
   tool(
+    'proteus_verify_connections',
+    'Export current netlist and verify expected pin groups share nets. Composite pin aliases must match uniquely. Reports only requested isolated pins.',
+    { pid, expected: z.array(z.object({ pins: z.array(z.string().min(3)).min(2) })).min(1) },
+    (a) => proteus.verifyExportedConnections(a.pid, a.expected),
+    true,
+  );
+  tool(
+    'proteus_export_netlist',
+    'Export a fresh GBK SDF via the Proteus UI and parse parts/nets. Optional output must be within allowedRoots; existing output is backed up.',
+    { pid, output: file.optional() },
+    (a) => proteus.exportNetlist(a.pid, a.output),
+    true,
+  );
+  tool(
     'proteus_open_project',
     'Open an existing Proteus project and verify its title.',
     { file },
@@ -112,21 +126,59 @@ if (app === 'keil') {
   tool(
     'proteus_screenshot',
     'Focus Proteus and capture window. Returns image and a single-use 60-second snapshotId for clicks.',
-    { pid, maximize: z.boolean().default(false) },
-    (a) => ui.screenshot(a.pid, a.maximize),
+    {
+      pid,
+      maximize: z.boolean().default(false),
+      captureMode: z.enum(['screen', 'window']).default('screen'),
+    },
+    (a) => ui.screenshot(a.pid, a.maximize, a.captureMode),
     true,
   );
   tool(
     'proteus_click',
-    'Click within a fresh screenshot; fails if window moved. Read resulting UI to verify effects.',
+    'Click within a fresh screenshot; fails if window moved. inspectAfter defaults to false; pass true to return controls. Input sent does not verify circuit correctness.',
     {
       snapshotId: z.string().uuid(),
       x: z.number().int().nonnegative(),
       y: z.number().int().nonnegative(),
       button: z.enum(['left', 'right']).default('left'),
       double: z.boolean().default(false),
+      inspectAfter: z.boolean().default(false),
     },
-    (a) => ui.click(a.snapshotId, a.x, a.y, a.button, a.double),
+    (a) => ui.click(a.snapshotId, a.x, a.y, a.button, a.double, a.inspectAfter),
+    true,
+  );
+  tool(
+    'proteus_batch_actions',
+    'Execute 1..24 planned clicks/Escape from one fresh screenshot. Use only within an unchanged canvas view, not across zoom/pan/dialog transitions. Stops on focus/bounds/dialog/cursor failure, reports partial completion, never auto-retry. One final screenshot; circuit correctness remains unverified.',
+    {
+      snapshotId: z.string().uuid(),
+      actions: z
+        .array(
+          z.discriminatedUnion('kind', [
+            z.object({
+              kind: z.literal('click'),
+              x: z.number().int().nonnegative(),
+              y: z.number().int().nonnegative(),
+              button: z.enum(['left', 'right']).default('left'),
+              double: z.boolean().default(false),
+            }),
+            z.object({ kind: z.literal('escape') }),
+          ]),
+        )
+        .min(1)
+        .max(24),
+      settleMs: z
+        .number()
+        .int()
+        .min(20)
+        .max(1000)
+        .default(60)
+        .describe(
+          'Minimum settle time; nearby same-button clicks also respect double-click timing',
+        ),
+    },
+    (a) => ui.batch(a.snapshotId, a.actions, a.settleMs),
     true,
   );
   tool(
@@ -189,8 +241,10 @@ if (app === 'keil') {
       clockHz: z.number().int().positive().optional(),
     },
     (a) =>
-      exclusive('keil-build', () =>
-        proteus.setFirmware(a.reference, a.buildId, a.clockHz, a.pid, a.projectFile),
+      exclusive(
+        'keil-build',
+        () => proteus.setFirmware(a.reference, a.buildId, a.clockHz, a.pid, a.projectFile),
+        { waitMs: 130000 },
       ),
     true,
   );

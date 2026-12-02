@@ -13,7 +13,6 @@ try {
       command: process.execPath,
       args: [path.join(root, 'dist/src/server.js'), app],
       stderr: 'inherit',
-      env: process.env,
     }),
   );
   const result = await client.callTool({ name, arguments: JSON.parse(json) }, undefined, {

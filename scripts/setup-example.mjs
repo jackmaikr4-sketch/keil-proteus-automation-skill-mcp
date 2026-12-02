@@ -4,11 +4,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'examples', 'c51-display');
 await fs.mkdir(output, { recursive: true });
-const config = JSON.parse(
-  await fs.readFile(process.env.EDA_MCP_CONFIG || path.join(root, 'config.json'), 'utf8'),
-);
-const donor =
-  process.argv[2] || path.join(path.dirname(config.keilExe), '../C51/Examples/HELLO/Hello.uvproj');
+const donor = 'D:/Keil_v5/C51/Examples/HELLO/Hello.uvproj';
 let xml = await fs.readFile(donor, 'utf8');
 xml = xml
   .replace('<TargetName>Simulator</TargetName>', '<TargetName>Display</TargetName>')

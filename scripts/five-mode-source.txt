@@ -1,0 +1,70 @@
+#include <REG51.H>
+
+sbit S1 = P3^2;  /* Button to GND; LEDs are active-low. */
+unsigned char mode = 0;
+unsigned char step = 0;
+unsigned char stable = 1, candidate = 1, count = 0;
+unsigned int elapsed = 0;
+
+/* Timer0: about 1 ms at 12 MHz, standard 12T 8051. */
+void tick(void)
+{
+    TR0 = 0;
+    TH0 = 0xFC;
+    TL0 = 0x18;
+    TF0 = 0;
+    TR0 = 1;
+    while (!TF0) {}
+    TR0 = 0;
+}
+
+void main(void)
+{
+    unsigned char sample;
+    P1 = 0xFF;
+    S1 = 1;
+    TMOD = (TMOD & 0xF0) | 0x01;
+    while (1)
+    {
+        tick();
+        sample = S1;
+        if (sample != candidate)
+        {
+            candidate = sample;
+            count = 0;
+        }
+        else if (count < 20)
+        {
+            count++;
+            if (count == 20 && stable != candidate)
+            {
+                stable = candidate;
+                if (stable == 0)
+                {
+                    mode++;
+                    if (mode > 5) mode = 1;
+                    step = 0;
+                    elapsed = 0;
+                }
+            }
+        }
+
+        switch (mode)
+        {
+            case 1: P1 = 0x00; break; /* All ON */
+            case 2: P1 = 0x55; break; /* D2 D4 D6 D8 */
+            case 3: P1 = 0x0F; break; /* D5 to D8 */
+            case 4: P1 = 0xF0; break; /* D1 to D4 */
+            case 5:
+                P1 = (unsigned char)~(1u << step);
+                if (++elapsed >= 250)
+                {
+                    elapsed = 0;
+                    step = (step + 1) & 7;
+                }
+                break;
+            default: P1 = 0xFF; break; /* Before first press */
+        }
+    }
+}
+

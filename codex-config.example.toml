@@ -1,12 +1,12 @@
-# Merge into your existing config; replace paths with your actual installation.
+# Merge these entries into your existing Codex config; do not replace that file.
 [mcp_servers.keil-mcp]
 command = 'C:\Program Files\nodejs\node.exe'
-args = ['C:\Tools\keil-proteus-mcp\dist\src\server.js', 'keil']
+args = ['D:\codex-学习软件mcp\dist\src\server.js', 'keil']
 startup_timeout_sec = 30
 tool_timeout_sec = 180
 
 [mcp_servers.proteus-mcp]
 command = 'C:\Program Files\nodejs\node.exe'
-args = ['C:\Tools\keil-proteus-mcp\dist\src\server.js', 'proteus']
+args = ['D:\codex-学习软件mcp\dist\src\server.js', 'proteus']
 startup_timeout_sec = 30
 tool_timeout_sec = 180
