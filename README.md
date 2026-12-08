@@ -1,6 +1,6 @@
 # Keil / Proteus MCP（Windows）
 
-两个独立的本地 stdio MCP 服务，让 Codex 修改 C51 程序、调用 Keil 构建、将本次生成的 HEX 加载到 Proteus 并控制仿真。针对本机 Keil 5.29 和 Proteus 8.13；不包含硬件烧录、断点调试、从零画电路或 PCB 布线。
+两个独立的本地 stdio MCP 服务，让 Codex 修改 C51 程序、调用 Keil 构建、将生成的 HEX 加载到 Proteus 并控制仿真。针对 Keil 5.29 和 Proteus 8.13；不包含硬件烧录、断点调试、从零画电路或 PCB 布线。
 
 ## 安装和接入
 
