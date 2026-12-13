@@ -1,20 +1,37 @@
-# Keil / Proteus MCP（Windows）
+# Keil / Proteus MCP：让 AI 画电路、编译和仿真
 
-两个独立的本地 stdio MCP 服务，让 Codex 修改 C51 程序、调用 Keil 构建、将生成的 HEX 加载到 Proteus 并控制仿真。针对 Keil 5.29 和 Proteus 8.13；不包含硬件烧录、断点调试、从零画电路或 PCB 布线。
+在 Windows 上，用支持本地 stdio MCP 的 AI 助手操作 Keil C51 和 Proteus。可以从空白原理图开始摆件、接线，也可以打开已有工程，改完 C51 程序后重新编译并运行仿真。两个服务可单独使用，另附 [Codex Skill](skill/SKILL.md)。
+
+- **画原理图**：按型号批量选件，成排摆放 LED 和电阻，按间距生成直线或直角走线。[查看批量操作示例](#重复电路快速操作)
+- **检查接线**：从 Proteus 导出实际 SDF 网表，按位号和引脚核对连接。严格模式还能发现独立信号网上多接的引脚和误接的电源。[查看验线规则](#独立信号接线与验收)
+- **编译与仿真**：用 Keil 构建 C51 工程，校验新生成的 HEX，在已有 Proteus 工程中按位号加载固件，启动仿真并查看截图和日志。
+
+### 可以这样问 AI
+
+> 在当前空白 Proteus 原理图上，先放一排 8 个电阻和一排 8 个红色 LED。根据当前截图规划位置，预览后批量摆放。将每个电阻的 2 脚接到对应 LED 的阳极，导出网表逐路核对。如果有错，先停下并告诉我是哪一路。不要保存工程。
+
+### 实测：AT89C51 八路四色流水灯
+
+一次本机演示中，从启动 Proteus 到确认仿真运行用时 **约 92 秒**。从空白画布摆放 17 个元件，重新编译固件并接线，核对了 46 个网络，连续截图确认灯光发生变化。选件和编译并行进行。
+
+这次没有导入旧电路，但复用了灯效源码和已标定的布局坐标，计时不含编写演示脚本。演示脚本不随仓库发布。新电路需要另行规划，分辨率、缩放和机器性能都会影响耗时。
+
+**适用范围**：在 Keil 5.29 和 Proteus 8.13 上验证。绘图通过桌面交互完成，依赖当前截图和窗口状态。网表核对不能替代功能测试。不支持硬件烧录、断点调试或 PCB 自动布线。
 
 ## 安装和接入
 
-需要 Windows 交互桌面、Node.js 22+、已安装且能使用的 Keil C51 和 Proteus。无需 Python。当前工作区已包含源码、锁文件和安装脚本。
+需要 Windows 交互桌面、Node.js 22+，以及已安装并可正常使用的 Keil C51 和 Proteus。以下命令以 Git 和 Codex CLI 已安装为例，无需 Python。
 
 ```powershell
-cd 'D:\codex-学习软件mcp'
-npm install
-npm run build
+git clone https://github.com/jackmaikr4-sketch/keil-proteus-automation-skill-mcp.git
+cd keil-proteus-automation-skill-mcp
 node scripts/configure.mjs
 powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Register
 ```
 
-注册脚本备份现有 Codex 配置，通过 `codex mcp add` 添加两个条目，保留其他设置。修改后重新加载 MCP 连接或重启 Codex。手动配置示例见 `codex-config.example.toml`，建议 `tool_timeout_sec = 180`（编译默认最多 120 秒）。
+如果已下载 ZIP，请解压后在仓库根目录执行最后两条命令。安装脚本会安装依赖、编译并运行测试；不使用 Codex 时去掉 `-Register`，在客户端分别配置 `node <仓库绝对路径>/dist/src/server.js keil` 和 `node <仓库绝对路径>/dist/src/server.js proteus`。更新源码后重新构建并重连 MCP。
+
+注册脚本备份现有 Codex 配置，通过 `codex mcp add` 添加两个条目，保留其他设置。修改后重新加载 MCP 连接或重启 Codex。手动配置示例见 `codex-config.example.toml`，建议 `tool_timeout_sec = 300`（编译默认最多 120 秒）。
 
 首次安装时，`node scripts/configure.mjs` 创建本机 `config.json` 和示例目录；已有配置会保留。请检查其中的软件路径和 `allowedRoots`。`config.json` 属于本机配置，不随仓库提交。
 
@@ -22,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Register
 
 MCP 必须由当前 Windows 登录用户在交互桌面启动。锁屏、服务会话、沙箱隔离桌面无法保证截图和输入正常。自动操作时暂勿移动窗口或使用键鼠。界面操作串行执行，不要同时用其他桌面代理操作这两个应用。
 
-## 推荐流程
+## 已有工程：修改程序并运行仿真
 
 1. `keil_read_project` 获取目标；`keil_read_source` 获取源码和 SHA256。
 2. `keil_replace_source` 指定唯一旧文本、新文本和读到的 SHA256，自动备份并保留编码。无 BOM 的非 UTF-8 文件需显式指定 `encoding: "gbk"` 等；不猜测编码。
@@ -34,14 +51,14 @@ MCP 必须由当前 Windows 登录用户在交互桌面启动。锁屏、服务�
 
 可直接告诉 Codex：
 
-> 使用 keil-mcp 和 proteus-mcp，打开 examples 下的数码管测试工程，把显示内容改为 5678。重新编译，确认新 HEX 后加载到 U1，运行仿真并检查截图。
+> 使用 keil-mcp 和 proteus-mcp，打开我已准备好并加入 allowedRoots 的数码管测试工程，把显示内容改为 5678。重新编译，确认新 HEX 后加载到 U1，运行仿真并检查截图。
 
 ## 工具与返回值
 
 | 服务 | 工具 |
 | --- | --- |
 | Keil | installation_check、read_project、open_project、read_source、replace_source、build、build_result（均加 `keil_` 前缀） |
-| Proteus | installation_check、open_project、inspect、screenshot、click、keys、type、control、open_component、set_firmware、simulation、read_logs、save_project（均加 `proteus_` 前缀） |
+| Proteus | installation_check、open_project、inspect、screenshot、click、keys、type、control、batch_actions、pick_devices、layout_rows、wire_verified、export_netlist、verify_connections、open_component、set_firmware、simulation、read_logs、save_project（均加 `proteus_` 前缀） |
 
 截图返回 MCP 原生图片和 `snapshotId`。点击要求同一服务会话内、60 秒以内、未使用的截图 ID，窗口位置尺寸变化会拒绝执行。低层点击与输入仅表示输入已发送，返回 `verified: false`，需要随后观察。
 
@@ -131,6 +148,6 @@ node scripts/acceptance.mjs 5678
 
 单独验线用 `proteus_verify_connections`。默认允许同一网络上的其他负载；`strictSignals:true` 要求每组完整列出该独立信号网的全部元件引脚，拒绝额外引脚、重复物理引脚和电源端子。不适用于电源、地或未完整列出的共享信号。`unexpectedPins` 和 `powerConflicts` 可用于排查误接。
 
-`node scripts/bench-helper.mjs` 只运行两种模式各 20 次 dpi_probe。只有用户明确确认并行开发者已完成后，才可执行 `node scripts/bench-helper.mjs --inspect --claude-complete --pid=实际Proteus进程号`。标志只是防误操作，不代替用户确认。本轮未运行 GUI 基准。
+`node scripts/bench-helper.mjs` 只运行两种模式各 20 次 dpi_probe。只有用户明确确认并行开发者已完成后，才可执行 `node scripts/bench-helper.mjs --inspect --claude-complete --pid=实际Proteus进程号`。标志只是防误操作，不代替用户确认。该脚本测量辅助进程开销，不是上述流水灯演示的计时脚本。
 
 完整范围、测试及实测数据见 UPGRADE-REPORT-4-5.md。
