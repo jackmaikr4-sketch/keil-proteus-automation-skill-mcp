@@ -151,3 +151,7 @@ node scripts/acceptance.mjs 5678
 `node scripts/bench-helper.mjs` 只运行两种模式各 20 次 dpi_probe。只有用户明确确认并行开发者已完成后，才可执行 `node scripts/bench-helper.mjs --inspect --claude-complete --pid=实际Proteus进程号`。标志只是防误操作，不代替用户确认。该脚本测量辅助进程开销，不是上述流水灯演示的计时脚本。
 
 完整范围、测试及实测数据见 UPGRADE-REPORT-4-5.md。
+## 社区认可
+
+
+本项目认可并感谢 [LINUX DO](https://linux.do) 社区，欢迎在社区交流讨论。
