@@ -47,6 +47,51 @@ public class DesktopNative {
  public static string ReadText(IntPtr h) { var b=new StringBuilder(32768); IntPtr r; SendMessageRead(h,13,(IntPtr)b.Capacity,b,2,2000,out r); return b.ToString(); }
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent,IntPtr child);
+ [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder text,int size);
+ delegate bool WindowVisitor(IntPtr h,IntPtr param);
+ [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visit,IntPtr param);
+ // Count top-level dialogs only. The common file dialog embeds native #32770
+ // panels; UIA checks the active dialog's descendants separately below.
+ [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ public static IntPtr ExportDialog(uint pid) {
+  IntPtr result=IntPtr.Zero;
+  int count=0;
+  var name=new StringBuilder(64);
+  WindowVisitor check=delegate(IntPtr h,IntPtr unused) {
+   uint owner;
+   GetWindowThreadProcessId(h,out owner);
+   if(owner==pid && IsWindowVisible(h) && IsWindowEnabled(h) &&
+      GetClassName(h,name,name.Capacity)>0 && name.ToString()=="#32770") {
+    result=h;
+    count++;
+   }
+   return true;
+  };
+  bool complete=EnumWindows(check,IntPtr.Zero);
+  // Proteus can report the active radio button. GA_ROOT follows parents, not owners.
+  IntPtr active=GetForegroundWindow();
+  return complete && count==1 && (result==active ||
+   (IsChild(result,active) && GetAncestor(active,2)==result)) ? result : IntPtr.Zero;
+ }
+ [StructLayout(LayoutKind.Sequential)] struct Key { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
+ [StructLayout(LayoutKind.Sequential)] struct Mouse { public int x,y; public uint data,flags,time; public UIntPtr extra; }
+ [StructLayout(LayoutKind.Explicit)] struct Payload { [FieldOffset(0)] public Key key; [FieldOffset(0)] public Mouse mouse; }
+ [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public Payload payload; }
+ [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] events,int size);
+ public static void EnterModel(string model) {
+  var events=new Input[model.Length*2];
+  for(int i=0;i<events.Length;i++) {
+   events[i].type=1;
+   events[i].payload.key.scan=model[i/2];
+   events[i].payload.key.flags=(uint)(4+2*(i%2)); // Unicode down/up
+  }
+  if(SendInput((uint)events.Length,events,Marshal.SizeOf(typeof(Input)))!=events.Length)
+   throw new InvalidOperationException("Incomplete device input; inspect before continuing");
+ }
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h,StringBuilder text,int size);
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n);
  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
@@ -132,11 +177,14 @@ try {
   [uint32]$fp=0
   $ft=[DesktopNative]::GetWindowThreadProcessId([DesktopNative]::GetForegroundWindow(),[ref]$fp)
   $ct=[DesktopNative]::GetCurrentThreadId()
-  try {
-   [void][DesktopNative]::AttachThreadInput($ct,$ft,$true)
-   [void][DesktopNative]::BringWindowToTop($h)
-   [void][DesktopNative]::SetForegroundWindow($h)
-  } finally {[void][DesktopNative]::AttachThreadInput($ct,$ft,$false)}
+  # Do not steal focus from an active file dialog owned by this process.
+  if($fp -ne $proc.Id){
+   try {
+    [void][DesktopNative]::AttachThreadInput($ct,$ft,$true)
+    [void][DesktopNative]::BringWindowToTop($h)
+    [void][DesktopNative]::SetForegroundWindow($h)
+   } finally {[void][DesktopNative]::AttachThreadInput($ct,$ft,$false)}
+  }
   [uint32]$foregroundPid=Wait-DesktopForeground $proc.Id 200
   if ($foregroundPid -ne $proc.Id) {
    $ws=New-Object -ComObject WScript.Shell
@@ -149,26 +197,94 @@ try {
   }
   if ($foregroundPid -ne $proc.Id) { throw "Cannot verify foreground application (wanted $($proc.Id), found $foregroundPid); no input sent." }
  }
- $root = [Windows.Automation.AutomationElement]::FromHandle($h)
- # Include owned dialogs, which can be separate top-level windows.
- $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$proc.Id)
- $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$condition)
+ $root = if($main.Count){$main[0]}else{[Windows.Automation.AutomationElement]::FromHandle($h)}
+ if($r.action -eq 'pick_input'){
+  if($r.app -ne 'proteus' -or !$r.pid -or $r.device -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\z'){throw 'Invalid device name or pid'}
+  function Assert-Picker {
+   $active=[DesktopNative]::GetForegroundWindow()
+   [uint32]$owner=0
+   [void][DesktopNative]::GetWindowThreadProcessId($active,[ref]$owner)
+   $caption=[Text.StringBuilder]::new(128)
+   [void][DesktopNative]::GetWindowText($active,$caption,128)
+   if($owner -ne $proc.Id -or $active -eq $h -or $caption.ToString() -ne 'Pick Devices' -or $root.Current.IsEnabled){throw 'Pick Devices is not the active modal dialog; inspect before continuing'}
+  }
+  # Qt exposes the window before the search edit has keyboard focus.
+  Wait-DesktopIdle $proc 550 1200
+  Assert-Picker
+  [Windows.Forms.SendKeys]::SendWait('^a')
+  Assert-Picker
+  # Qt misreads a Unicode hyphen followed by a letter; send a physical minus instead.
+  foreach($ch in $r.device.ToCharArray()){
+   Assert-Picker
+   if($ch -eq '-'){[Windows.Forms.SendKeys]::SendWait('-')}
+   else{[DesktopNative]::EnterModel([string]$ch)}
+   Start-Sleep -Milliseconds 35
+  }
+  # Short queries such as RES populate thousands of Qt results asynchronously.
+  $searchMs=if($r.device.Length -le 4){2100}else{1000}
+  Wait-DesktopIdle $proc $searchMs ($searchMs+600)
+  Assert-Picker
+  [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  # Let Qt finish closing before UIA enumerates its short-lived sibling windows.
+  $closing=[Diagnostics.Stopwatch]::StartNew()
+  while(![DesktopNative]::IsWindowEnabled($h) -and $closing.ElapsedMilliseconds -lt 750){
+   Start-Sleep -Milliseconds 20
+  }
+  '{"inputSent":true,"verified":false}';return
+ }
+ $exportControl=$r.action -in @('invoke','set_value') -and $r.scope -eq 'export'
+ if ($r.action -in @('inspect','invoke','set_value')) {
+ # Include owned dialogs. Re-enumerate after focus changes, not for screenshots/clicks.
+ $windows = if($exportControl){
+  $opening=[Diagnostics.Stopwatch]::StartNew()
+  do {
+   $modal=[DesktopNative]::ExportDialog($proc.Id)
+   if($modal -ne [IntPtr]::Zero){break}
+   Start-Sleep -Milliseconds 25
+  }while($opening.ElapsedMilliseconds -lt 800)
+  if($modal -eq [IntPtr]::Zero){throw "Expected exactly one foreground netlist dialog for control $($r.automationId)"}
+  [Windows.Automation.AutomationElement]::FromHandle($modal)
+ }elseif ($r.action -eq 'inspect') {$top} else {
+  [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$pc)
+ }
  $all = [Collections.Generic.List[object]]::new()
  # Cache the inspection fields in one UIA request per window traversal.
  $cache=[Windows.Automation.CacheRequest]::new()
- foreach($propertyName in @('Name','AutomationId','ControlType','ClassName','IsEnabled','IsOffscreen','BoundingRectangle','NativeWindowHandle')){
+ $fields=@('Name','AutomationId','ControlType','ClassName','IsEnabled','IsOffscreen')
+ if($r.action -eq 'inspect'){$fields+=@('BoundingRectangle','NativeWindowHandle','IsValuePatternAvailable')}
+ foreach($propertyName in $fields){
   $cache.Add([Windows.Automation.AutomationElement]::("${propertyName}Property"))
  }
  $cache.TreeScope=[Windows.Automation.TreeScope]::Element
+ $filter=[Windows.Automation.Condition]::TrueCondition
+ if($exportControl -or ($r.action -eq 'inspect' -and $r.scope -in @('dialogs','export','devices'))){
+  $classes=@('#32770')
+  if($r.scope -eq 'export'){$classes+=@('Button','Edit')}
+  $filters=@(foreach($cls in $classes){
+   [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty,$cls)
+  })
+  if($r.scope -eq 'devices'){
+   $filters+=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)
+  }
+  $filter=if($filters.Count -eq 1){$filters[0]}else{[Windows.Automation.OrCondition]::new([Windows.Automation.Condition[]]$filters)}
+ }elseif($r.action -in @('invoke','set_value') -and $r.class){
+  $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty,[string]$r.class,[Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+ }
  $cacheScope=$cache.Activate()
  try {
   foreach ($win in $windows) {
-   if($r.action -eq 'inspect'){$all.Add($win.GetUpdatedCache($cache))}else{$all.Add($win)}
-   if ($r.action -notin @('inspect','invoke','set_value')) {continue}
-   $desc=$win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
-   foreach ($el in $desc) { if ($all.Count -lt 1600) {$all.Add($el)} }
+   $all.Add($win.GetUpdatedCache($cache))
+   $desc=$win.FindAll([Windows.Automation.TreeScope]::Descendants,$filter)
+   foreach ($el in $desc) {
+    if ($all.Count -ge 1600) {
+     if ($r.action -ne 'inspect' -or $r.scope) {throw 'Control limit exceeded; cannot establish selector uniqueness'}
+     break
+    }
+    $all.Add($el)
+   }
   }
  }finally{$cacheScope.Dispose()}
+ }
  $rect = [DesktopNative+RECT]::new(); [void][DesktopNative]::GetWindowRect($h,[ref]$rect)
  switch ($r.action) {
   'inspect' {
@@ -177,10 +293,10 @@ try {
     try {
      $c=$el.Cached; $v=$null; $pat=$null
      if($c.BoundingRectangle.IsEmpty){continue}
-     if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pat)) {$v=$pat.Current.Value}
      if($c.ClassName -eq 'Edit' -and $c.NativeWindowHandle){$v=[DesktopNative]::ReadText([IntPtr]$c.NativeWindowHandle)}
+     elseif($el.GetCachedPropertyValue([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty) -eq $true -and $el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pat)) {$v=$pat.Current.Value}
      $items.Add(@{id=$i;name=$c.Name;automationId=$c.AutomationId;type=$c.ControlType.ProgrammaticName;class=$c.ClassName;enabled=$c.IsEnabled;offscreen=$c.IsOffscreen;value=$v;x=$c.BoundingRectangle.X;y=$c.BoundingRectangle.Y;width=$c.BoundingRectangle.Width;height=$c.BoundingRectangle.Height})
-    } catch {}
+    } catch {if($r.scope){throw}}
     $i++
    }
    @{pid=$proc.Id;title=$root.Current.Name;bounds=@{x=$rect.Left;y=$rect.Top;width=$rect.Right-$rect.Left;height=$rect.Bottom-$rect.Top};controls=$items} | ConvertTo-Json -Depth 8 -Compress
@@ -260,9 +376,34 @@ try {
    '{"inputSent":true,"verified":false}'
   }
   {$_ -in 'invoke','set_value'} {
-   $matches=@($all | Where-Object {($_.Current.Name -eq $r.name -or !$r.name) -and ($_.Current.AutomationId -eq $r.automationId -or !$r.automationId) -and ($_.Current.ClassName -eq $r.class -or !$r.class) -and ($_.Current.ControlType.ProgrammaticName -eq $r.type -or !$r.type) -and !$_.Current.IsOffscreen})
+   if($exportControl){
+    # Validate the dialog and target in the same traversal, under one desktop lock.
+    $dialogs=@($all | Where-Object {$_.Cached.ClassName -eq '#32770' -and $_.Cached.IsEnabled})
+    if($dialogs.Count -ne 1 -or $dialogs[0].Cached.Name -notmatch $r.dialogPattern){
+     throw 'Unexpected netlist dialog; inspect manually'
+    }
+    $dialog=$dialogs[0].Current
+    if(!$dialog.IsEnabled -or $dialog.IsOffscreen -or $dialog.Name -ne $dialogs[0].Cached.Name -or [IntPtr]$dialog.NativeWindowHandle -ne $modal -or $modal -ne [DesktopNative]::ExportDialog($proc.Id)){
+     throw 'Netlist dialog changed or not foreground; inspect manually'
+    }
+    if($r.expectedExportPath){
+     $edits=@($all | Where-Object {$_.Cached.ClassName -eq 'Edit' -and $_.Cached.AutomationId -eq '1148' -and $_.Cached.IsEnabled -and !$_.Cached.IsOffscreen})
+     if($edits.Count -ne 1 -or [DesktopNative]::ReadText([IntPtr]$edits[0].Current.NativeWindowHandle) -ne $r.expectedExportPath){
+      throw 'Netlist destination changed before saving'
+     }
+    }
+   }
+   $matches=@(foreach($item in $all){
+    $c=$item.Cached
+    if((!$r.automationId -or $c.AutomationId -eq $r.automationId) -and (!$r.class -or $c.ClassName -eq $r.class) -and (!$r.name -or $c.Name -eq $r.name) -and (!$r.type -or $c.ControlType.ProgrammaticName -eq $r.type) -and !$c.IsOffscreen){$item}
+   })
    if ($matches.Count -ne 1) {throw "Selector matched $($matches.Count) controls; require exactly one."}
    $el=$matches[0]
+   $live=$el.Current
+   if($exportControl -and ![DesktopNative]::IsChild([IntPtr]$dialog.NativeWindowHandle,[IntPtr]$live.NativeWindowHandle)){
+    throw 'Netlist control does not belong to the active dialog'
+   }
+   if(!$live.IsEnabled -or $live.IsOffscreen -or ($r.automationId -and $live.AutomationId -ne $r.automationId) -or ($r.class -and $live.ClassName -ne $r.class) -or ($r.name -and $live.Name -ne $r.name) -or ($r.type -and $live.ControlType.ProgrammaticName -ne $r.type)){throw 'Selected control changed or disabled; inspect before continuing'}
    if($r.action -eq 'set_value') {
     $pat=$null
     if($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pat)){$pat.SetValue([string]$r.value);$actual=$pat.Current.Value}
@@ -307,7 +448,12 @@ try {
   }
   default {throw 'Unknown desktop action'}
  }
-} catch { @{error=$_.Exception.Message} | ConvertTo-Json -Compress }
+} catch {
+ $cause=$_.Exception.GetBaseException()
+ if($r.action -eq 'inspect' -and $cause -is [Windows.Automation.ElementNotAvailableException]){
+  @{error='STALE_UIA: '+$cause.Message} | ConvertTo-Json -Compress
+ }else{@{error=$_.Exception.Message} | ConvertTo-Json -Compress}
+}
 finally {if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}
 
 

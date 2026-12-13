@@ -101,6 +101,36 @@ node scripts/acceptance.mjs 5678
 
 批量 settleMs 现在表示最短稳定等待，默认 60 ms、范围 20–1000 ms。同键、双击判定矩形内的相邻点击还会等到双击时间窗结束。等待期间检查目标进程输入空闲；不支持时退回最短等待。安全检查未省略。
 
+### 重复电路快速操作
+
+重新构建并重连 MCP 后，在仿真停止、器件模式、左栏为 DEVICES 的原理图上使用：
+
+1. `proteus_pick_devices`：传入 `pid` 和 `devices`（1–8 个精确型号），例如 `["AT89C51","LED-RED","RES"]`。要求选件窗口标题为 `Pick Devices`。通过 Unicode 输入型号，不读写剪贴板。跳过已显示的型号，遇到弹窗或未确认型号立即停止，不要自动重放。选件后列表会重排。
+2. `proteus_inspect` 的可选 `scope` 支持 `devices`（列表项）、`dialogs`（窗口和对话框）、`export`（另含按钮和输入框）；不传时读取完整控件树。
+3. `proteus_layout_rows`：传入新截图的 `snapshotId` 和 `groups`。坐标均为窗口内像素，`start` 是首点，`step` 是每次偏移，导线的另一端由 `end`、`endStep` 单独计算。`place` 的 `select` 是可选的器件列表点击位置，每个元件两次单击，每组结束发送 Escape。每批合计不超过 24 个动作。
+
+放置示例 `groups`（以下坐标仅说明结构，必须根据当前截图重新定位）：
+
+```json
+[{"kind":"place","select":[108,277],"pickup":[1030,290],"count":8,"start":[607,407],"step":[126,0]}]
+```
+
+`pickup` 是开始元件预览的固定空白点，第二次单击才放到目标位置。仅在画布中确认该点及其吸附范围远离所有元件、导线、引脚和新落点时使用。无法确认时省略，保留原来的同点双次单击和防误触等待。`preview` 只校验参数和窗口边界，不识别空白区域。
+
+接线示例（第一段竖直，第二段水平）：
+
+```json
+[{"kind":"wire","count":8,"start":[1285,597],"step":[-142,0],"end":[1454,738],"endStep":[0,19],"bend":"vertical"}]
+```
+
+`bend` 可选 `vertical` 或 `horizontal`，指定第一段方向。非直线每根增加一个动作，8 根折线共 24 个动作；省略时由 Proteus 自动走线。多个折点请用 `proteus_batch_actions`。先用 `preview:true` 检查展开的动作，不发送输入、不消耗截图。实际执行后核对网表；跨缩放、平移或弹窗必须重新截图。
+
+### 独立信号接线与验收
+
+`proteus_wire_verified` 在一次调用中完成接线和一次新鲜网表导出。传入 `snapshotId`、仅含 `wire` 的 `groups`，以及与导线数量相同的 `pairs`，如 `[["R1.2","D1.A"],["R2.2","D2.A"]]`。先用 `preview:true` 核对坐标。必须停止仿真、保持视图不变，所有点都在可识别的原理图画布内。执行不完整、导出失败或接线不符时请检查现场，不可自动重放。通过只代表指定引脚的最终连接正确，不证明导线本次才创建，或未指定的线路、元件参数及仿真功能也正确。
+
+单独验线用 `proteus_verify_connections`。默认允许同一网络上的其他负载；`strictSignals:true` 要求每组完整列出该独立信号网的全部元件引脚，拒绝额外引脚、重复物理引脚和电源端子。不适用于电源、地或未完整列出的共享信号。`unexpectedPins` 和 `powerConflicts` 可用于排查误接。
+
 `node scripts/bench-helper.mjs` 只运行两种模式各 20 次 dpi_probe。只有用户明确确认并行开发者已完成后，才可执行 `node scripts/bench-helper.mjs --inspect --claude-complete --pid=实际Proteus进程号`。标志只是防误操作，不代替用户确认。本轮未运行 GUI 基准。
 
 完整范围、测试及实测数据见 UPGRADE-REPORT-4-5.md。

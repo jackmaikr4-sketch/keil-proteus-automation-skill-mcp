@@ -1,7 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { allowed, config, launch, record, hash, id, ARTIFACTS } from './common.js';
-import { desktop, inspect, screenshot, Control, Inspection } from './desktop.js';
+import {
+  desktop,
+  inspect,
+  screenshot,
+  Control,
+  Inspection,
+  batch,
+  snapshotTarget,
+} from './desktop.js';
+import { expandLayout, validateSignalPlan } from './layout.js';
 import { pollState } from './poll.js';
 import { checkArtifact } from './keil.js';
 type Menu = { name: string; path: string; command: number; enabled: boolean; checked: boolean };
@@ -13,6 +22,58 @@ const menuPatterns = {
   save: /^保存工程|^Save Project/i,
 };
 export const menus = (pid?: number): Promise<Menu[]> => desktop('menus', { pid });
+export function deviceItems(s: Inspection) {
+  noDialog(s);
+  return s.controls
+    .filter((c) => c.type === 'ControlType.ListItem' && c.enabled && !c.offscreen)
+    .map((c) => ({
+      name: c.name.toUpperCase(),
+      x: Math.round(c.x - s.bounds.x + c.width / 2),
+      y: Math.round(c.y - s.bounds.y + c.height / 2),
+    }));
+}
+export async function pickDevices(pid: number, devices: string[]) {
+  const requested = [...new Set(devices.map((d) => d.toUpperCase()))];
+  let s = await inspect(pid, 'devices');
+  let items = deviceItems(s);
+  const current = await menus(pid);
+  const pick = current.filter(
+    (m) => m.enabled && /^(Pick Parts|选择器件|选择元件)(\t|$)/i.test(m.name.replace(/&/g, '')),
+  );
+  if (stateFromMenus(current) !== 'stopped' || pick.length !== 1)
+    throw new Error('Need a stopped schematic with one enabled Pick Parts command');
+  const added: string[] = [];
+  const unique = (name: string) => items.filter((item) => item.name === name).length === 1;
+  for (const device of requested) {
+    if (unique(device)) continue;
+    try {
+      await desktop('menu', { pid, command: pick[0].command });
+      await desktop('pick_input', { pid, device });
+      const after = await pollState(
+        () => inspect(pid, 'devices'),
+        (v) => dialogsClosed(v),
+        1800,
+        80,
+      );
+      if (!after.matched || after.value.title !== s.title)
+        throw new Error('Unexpected dialog or schematic title change');
+      s = after.value;
+      items = deviceItems(s);
+      if (!unique(device))
+        throw new Error('Requested model not uniquely visible in the device list');
+      added.push(device);
+    } catch (e) {
+      return {
+        verified: false,
+        added,
+        failed: device,
+        error: String(e),
+        note: 'Inspect before continuing. Do not replay automatically.',
+      };
+    }
+  }
+  return { verified: requested.every(unique), added, items, bounds: s.bounds };
+}
 export function stateFromMenus(m: Menu[]) {
   const pause = m.find((x) => menuPatterns.pause.test(x.name)),
     stop = m.find((x) => menuPatterns.stop.test(x.name)),
@@ -23,8 +84,8 @@ export function stateFromMenus(m: Menu[]) {
   if (!stop.enabled && start.enabled) return 'stopped';
   return 'unknown';
 }
-async function menu(action: keyof typeof menuPatterns, pid?: number) {
-  const all = await menus(pid);
+async function menu(action: keyof typeof menuPatterns, pid?: number, current?: Menu[]) {
+  const all = current ?? (await menus(pid));
   let matches = all.filter((x) => menuPatterns[action].test(x.name));
   // F12 runs the loaded firmware. Ctrl+F12 starts the VSM Studio build/debug flow.
   if (action === 'start') {
@@ -41,6 +102,8 @@ export function noDialog(s: Inspection) {
     s.controls.find((c) => c.type === 'ControlType.Window')?.enabled === false
   )
     throw new Error('Unexpected dialog open; inspect and resolve before continuing');
+  if (!s.controls.some((c) => c.type === 'ControlType.Window'))
+    throw new Error('Unable to verify application window');
 }
 async function set(c: Control, value: string, pid: number) {
   const r = await desktop('set_value', {
@@ -78,11 +141,12 @@ async function cancel(pid: number) {
 }
 export async function componentOpen(ref: string, pid?: number) {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(ref)) throw new Error('Invalid component reference');
-  const before = await inspect(pid);
+  const before = await inspect(pid, 'dialogs');
   noDialog(before);
-  if (stateFromMenus(await menus(before.pid)) !== 'stopped')
+  const current = await menus(before.pid);
+  if (stateFromMenus(current) !== 'stopped')
     throw new Error('Stop simulation before editing components');
-  await menu('find', before.pid);
+  await menu('find', before.pid, current);
   const find = (
     await pollState(
       () => inspect(before.pid),
@@ -121,7 +185,7 @@ export async function setFirmware(
   pid?: number,
   projectFile?: string,
 ) {
-  const initial = await inspect(pid);
+  const initial = await inspect(pid, 'dialogs');
   const project = await allowed(projectFile || projects.get(initial.pid) || '');
   if (!initial.title.includes(path.basename(project, path.extname(project))))
     throw new Error('Project title does not match requested project');
@@ -156,17 +220,17 @@ export async function setFirmware(
   return { ...result, receipt };
 }
 export async function simulation(action: 'start' | 'pause' | 'stop' | 'status', pid?: number) {
-  let s = await inspect(pid);
+  let s = await inspect(pid, 'dialogs');
   noDialog(s);
   let m = await menus(s.pid);
   const before = stateFromMenus(m);
   if (action !== 'status') {
     const expected = action === 'start' ? 'running' : action === 'pause' ? 'paused' : 'stopped';
     if (before !== expected) {
-      await menu(action, s.pid);
+      await menu(action, s.pid, m);
       const status = await pollState(
         async () => {
-          const next = await inspect(s.pid);
+          const next = await inspect(s.pid, 'dialogs');
           return { s: next, m: await menus(s.pid) };
         },
         (v) => !dialogsClosed(v.s) || stateFromMenus(v.m) === expected,
@@ -174,14 +238,10 @@ export async function simulation(action: 'start' | 'pause' | 'stop' | 'status', 
       );
       s = status.value.s;
       m = status.value.m;
-    } else {
-      s = await inspect(s.pid);
-      m = await menus(s.pid);
+      if (!dialogsClosed(s)) s = await inspect(s.pid);
     }
   }
-  const state = s.controls.some((c) => c.class === '#32770' && c.enabled)
-    ? 'unknown'
-    : stateFromMenus(m);
+  const state = dialogsClosed(s) ? stateFromMenus(m) : 'unknown';
   const expected =
     action === 'status'
       ? state
@@ -224,7 +284,8 @@ export async function openProteus(file: string) {
       }
     },
     (s) => !!s && s.title.includes(path.basename(file, path.extname(file))),
-    8000,
+    // Cold starts can spend more than eight seconds loading Proteus before the title appears.
+    30000,
     100,
   );
   if (opened.matched && opened.value) {
@@ -299,44 +360,48 @@ export async function exportNetlist(pid?: number, output?: string) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
   }
-  const initial = await inspect(pid);
+  const initial = await inspect(pid, 'dialogs');
   noDialog(initial);
   pid = initial.pid;
   const selected = exportMenu(await menus(pid));
   await desktop('menu', { pid, command: selected.command });
-  async function control(action: string, automationId: string, cls: string, value?: string) {
-    const s = await inspect(pid);
-    const dialogs = s.controls.filter((c) => c.class === '#32770' && c.enabled);
-    if (dialogs.length !== 1 || !/netlist|网表|网络表|export|导出|保存|save/i.test(dialogs[0].name))
-      throw new Error('Unexpected netlist dialog; inspect manually');
-    const matches = s.controls.filter(
-      (c) => c.automationId === automationId && c.class === cls && c.enabled && !c.offscreen,
-    );
-    if (matches.length !== 1) throw new Error('Netlist control not uniquely found');
-    const r = await desktop(action, { pid, automationId, class: cls, value });
-    if (action === 'set_value' && !r.verified) throw new Error('Export path readback failed');
+  async function control(automationId: string, value?: string, expectedExportPath?: string) {
+    // Keep the dialog check and the action in a single helper request. Never retry input.
+    const r = await desktop(value === undefined ? 'invoke' : 'set_value', {
+      pid,
+      scope: 'export',
+      dialogPattern: 'netlist|网表|网络表|export|导出|保存|save',
+      expectedExportPath,
+      automationId,
+      class: value === undefined ? 'Button' : 'Edit',
+      value,
+    });
+    if (value !== undefined && !r.verified) throw new Error('Export path readback failed');
   }
-  for (const button of ['513', '1025', '1']) await control('invoke', button, 'Button');
-  await control('set_value', '1148', 'Edit', sdfPath);
-  await control('invoke', '1', 'Button');
+  for (const button of ['513', '1025', '1']) await control(button);
+  await control('1148', sdfPath);
+  await control('1', undefined, sdfPath);
+  noDialog(await inspect(pid, 'dialogs'));
   let candidate: Buffer | undefined;
+  let parsed: ReturnType<typeof parseSdf> | undefined;
+  let parseError: string | undefined;
   let stableSince = 0;
   const complete = await pollState(
     async () => {
-      noDialog(await inspect(pid));
       let current: Buffer;
       try {
         current = await fs.readFile(sdfPath);
-        parseSdf(current);
+        if (!candidate?.equals(current)) {
+          parsed = parseSdf(current);
+          candidate = current;
+          stableSince = Date.now();
+        }
+        parseError = undefined;
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code && (e as NodeJS.ErrnoException).code !== 'ENOENT')
           throw e;
+        parseError = e instanceof Error && !('code' in e) ? e.message : undefined;
         candidate = undefined;
-        return undefined;
-      }
-      if (!candidate?.equals(current)) {
-        candidate = current;
-        stableSince = Date.now();
         return undefined;
       }
       return Date.now() - stableSince >= 200 ? current : undefined;
@@ -346,8 +411,10 @@ export async function exportNetlist(pid?: number, output?: string) {
     25,
   );
   const data = complete.value;
+  noDialog(await inspect(pid, 'dialogs'));
+  if (!data && parseError) throw new Error(`Netlist export failed to parse: ${parseError}`);
   if (!data) throw new Error('Netlist export did not produce a complete stable SDF');
-  const parsed = parseSdf(data);
+  if (!parsed || !candidate?.equals(data)) throw new Error('Unverified SDF data');
   if (destination !== sdfPath) {
     try {
       await fs.copyFile(destination, destination + '.bak.' + id());
@@ -362,11 +429,75 @@ export async function exportNetlist(pid?: number, output?: string) {
 export async function verifyExportedConnections(
   pid: number | undefined,
   expected: { pins: string[] }[],
+  strictSignals = false,
 ) {
   const netlist = await exportNetlist(pid);
   return {
-    ...verifyConnections(netlist, expected),
+    ...verifyConnections(netlist, expected, strictSignals),
     sdfPath: netlist.sdfPath,
     sha256: netlist.sha256,
   };
+}
+
+export async function wireAndVerify(
+  snapshotId: string,
+  groups: Parameters<typeof expandLayout>[0],
+  pairs: [string, string][],
+  settleMs: number,
+  preview: boolean,
+) {
+  const actions = validateSignalPlan(groups, pairs);
+  const target = snapshotTarget(snapshotId);
+  const before = await inspect(target.pid);
+  noDialog(before);
+  if (
+    !target.title ||
+    before.title !== target.title ||
+    stateFromMenus(await menus(target.pid)) !== 'stopped'
+  )
+    throw new Error('Need the same stopped schematic as the screenshot');
+  const canvases = before.controls.filter(
+    (c) => c.class === 'LX_APPLN_OwnDC' && c.automationId === '5' && c.enabled && !c.offscreen,
+  );
+  const canvas = canvases[0];
+  if (
+    canvases.length !== 1 ||
+    actions.some((a) => {
+      if (a.kind !== 'click') return true;
+      const x = a.x + target.bounds.x,
+        y = a.y + target.bounds.y;
+      return (
+        x < canvas.x ||
+        x >= canvas.x + canvas.width ||
+        y < canvas.y ||
+        y >= canvas.y + canvas.height
+      );
+    })
+  )
+    throw new Error('Cannot verify all wire points inside the schematic canvas');
+  const note = 'Inspect before continuing. Never replay automatically.';
+  let result;
+  try {
+    result = await batch(snapshotId, actions, settleMs, preview);
+  } catch (error) {
+    if (preview) throw error;
+    return { verified: false, error: String(error), note };
+  }
+  if (preview) return result;
+  if (
+    result.partial ||
+    result.completed !== actions.length ||
+    result.screenshot?.title !== target.title
+  )
+    return { ...result, verified: false, note };
+  try {
+    const check = await verifyExportedConnections(
+      target.pid,
+      pairs.map((pins) => ({ pins })),
+      true,
+    );
+    return { ...result, ...check, ...(!check.verified ? { note } : {}) };
+  } catch (error) {
+    return { ...result, verified: false, verificationError: String(error), note };
+  }
 }

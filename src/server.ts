@@ -6,6 +6,7 @@ import { config, exclusive } from './common.js';
 import * as keil from './keil.js';
 import * as ui from './desktop.js';
 import * as proteus from './proteus.js';
+import { expandLayout, layout, signalPairs } from './layout.js';
 const app = process.argv[2];
 if (app !== 'keil' && app !== 'proteus') throw new Error('Usage: server.js keil|proteus');
 const server = new McpServer({ name: `${app}-mcp`, version: '0.4.0' });
@@ -97,9 +98,13 @@ if (app === 'keil') {
 } else {
   tool(
     'proteus_verify_connections',
-    'Export current netlist and verify expected pin groups share nets. Composite pin aliases must match uniquely. Reports only requested isolated pins.',
-    { pid, expected: z.array(z.object({ pins: z.array(z.string().min(3)).min(2) })).min(1) },
-    (a) => proteus.verifyExportedConnections(a.pid, a.expected),
+    'Export current netlist and verify expected pin groups share nets. strictSignals requires complete independent signal groups without extra component pins or power terminals. Omit for intentionally shared nets.',
+    {
+      pid,
+      expected: z.array(z.object({ pins: z.array(z.string().min(3)).min(2) })).min(1),
+      strictSignals: z.boolean().default(false),
+    },
+    (a) => proteus.verifyExportedConnections(a.pid, a.expected, a.strictSignals),
     true,
   );
   tool(
@@ -119,8 +124,16 @@ if (app === 'keil') {
   tool(
     'proteus_inspect',
     'Read application controls including native edit values and owned dialogs.',
-    { pid },
-    (a) => ui.inspect(a.pid),
+    {
+      pid,
+      scope: z
+        .enum(['dialogs', 'export', 'devices'])
+        .optional()
+        .describe(
+          'Fast subset: windows/dialogs, export dialog controls, or list items. Omit for full control tree.',
+        ),
+    },
+    (a) => ui.inspect(a.pid, a.scope),
     true,
   );
   tool(
@@ -146,6 +159,49 @@ if (app === 'keil') {
       inspectAfter: z.boolean().default(false),
     },
     (a) => ui.click(a.snapshotId, a.x, a.y, a.button, a.double, a.inspectAfter),
+    true,
+  );
+  tool(
+    'proteus_pick_devices',
+    'Add exact models to the visible DEVICES list of a stopped schematic (Pick Devices). Uses Unicode input without clipboard access. Stops on unexpected dialog or missing model. Returns visible list positions, not circuit verification. Capture a fresh screenshot before placement.',
+    {
+      pid: z.number().int().positive(),
+      devices: z
+        .array(
+          z
+            .string()
+            .max(40)
+            .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+        )
+        .min(1)
+        .max(8),
+    },
+    (a) => proteus.pickDevices(a.pid, a.devices),
+    true,
+  );
+  tool(
+    'proteus_wire_verified',
+    'Wire independent signal pairs in one fixed stopped schematic and verify all requested final nets using one fresh export. Wire groups only, one pair per wire, no shared pins, power or extra loads. Checks final connectivity, not creation history. Preview first. Never retry after partial input or failed verification.',
+    {
+      snapshotId: z.string().uuid(),
+      groups: layout,
+      pairs: signalPairs,
+      settleMs: z.number().int().min(60).max(1000).default(60),
+      preview: z.boolean().default(false),
+    },
+    (a) => proteus.wireAndVerify(a.snapshotId, a.groups, a.pairs, a.settleMs, a.preview),
+    true,
+  );
+  tool(
+    'proteus_layout_rows',
+    'Fast placement or wiring on a fixed stopped schematic. Window pixels: start + i*step, target end + i*endStep. For placement select a visible device list entry and optionally set pickup to a confirmed blank canvas point away from all wires and parts for faster placement. Wire bend sets the first segment direction. Max 24 actions including bends. No pan, zoom or dialogs. Preview if unsure. Never replay partial input. Verify with netlist.',
+    {
+      snapshotId: z.string().uuid(),
+      groups: layout,
+      preview: z.boolean().default(false),
+      settleMs: z.number().int().min(20).max(1000).default(60),
+    },
+    (a) => ui.batch(a.snapshotId, expandLayout(a.groups), a.settleMs, a.preview),
     true,
   );
   tool(

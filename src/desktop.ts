@@ -88,11 +88,25 @@ export async function desktop(
   }
   return v;
 }
-export const inspect = (pid?: number): Promise<Inspection> => desktop('inspect', { pid });
+export const inspect = (
+  pid?: number,
+  scope?: 'dialogs' | 'export' | 'devices',
+): Promise<Inspection> =>
+  desktop('inspect', { pid, scope }).catch((err: unknown) => {
+    // A transient Qt window may disappear during enumeration. Refresh only
+    // this read, once, and only when pinned to the original process.
+    if (!pid || !(err instanceof Error) || !err.message.startsWith('STALE_UIA:')) throw err;
+    return desktop('inspect', { pid, scope });
+  });
 const snapshots = new Map<
   string,
-  { pid: number; bounds: Inspection['bounds']; time: number; path: string }
+  { pid: number; title: string; bounds: Inspection['bounds']; time: number; path: string }
 >();
+export function snapshotTarget(snapshotId: string) {
+  const s = snapshots.get(snapshotId);
+  if (!s || Date.now() - s.time > 60000) throw new Error('Screenshot expired; capture again');
+  return s;
+}
 export async function screenshot(
   pid?: number,
   maximize = false,
@@ -101,7 +115,15 @@ export async function screenshot(
   const snapshotId = id();
   const output = path.join(ARTIFACTS, `screen-${snapshotId}.png`);
   const r = await desktop('screenshot', { pid, output, maximize, captureMode });
-  snapshots.set(snapshotId, { pid: r.pid, bounds: r.bounds, time: Date.now(), path: output });
+  const now = Date.now();
+  for (const [key, old] of snapshots) if (now - old.time > 60000) snapshots.delete(key);
+  snapshots.set(snapshotId, {
+    pid: r.pid,
+    title: r.title,
+    bounds: r.bounds,
+    time: now,
+    path: output,
+  });
   return { ...r, snapshotId };
 }
 export type BatchAction =
@@ -123,12 +145,17 @@ export function validateBatch(actions: BatchAction[], bounds: Inspection['bounds
       throw new Error('Coordinates outside application window');
   }
 }
-export async function batch(snapshotId: string, actions: BatchAction[], settleMs = 60) {
-  const s = snapshots.get(snapshotId);
-  if (!s || Date.now() - s.time > 60000) throw new Error('Screenshot expired; capture again');
+export async function batch(
+  snapshotId: string,
+  actions: BatchAction[],
+  settleMs = 60,
+  preview = false,
+) {
+  const s = snapshotTarget(snapshotId);
   validateBatch(actions, s.bounds);
   if (!Number.isInteger(settleMs) || settleMs < 20 || settleMs > 1000)
     throw new Error('Invalid settleMs');
+  if (preview) return { inputSent: false, preview: true, actions };
   snapshots.delete(snapshotId);
   const result = await desktop('batch', {
     pid: s.pid,
@@ -154,8 +181,7 @@ export async function click(
   double = false,
   inspectAfter = false,
 ) {
-  const s = snapshots.get(snapshotId);
-  if (!s || Date.now() - s.time > 60000) throw new Error('Screenshot expired; capture again');
+  const s = snapshotTarget(snapshotId);
   snapshots.delete(snapshotId);
   const result = await desktop('click', {
     pid: s.pid,
