@@ -2,6 +2,15 @@
 
 Two local stdio MCP servers for Windows: edit C51 source, build with Keil, load a verified HEX into an existing Proteus schematic, and control simulation.
 
+## Choose your version
+
+| Your Proteus | Code to use |
+| --- | --- |
+| **8.13** | Repository root (this guide) |
+| **8.9** | [`proteus-8.9/`](proteus-8.9/) ([guide, in Chinese](proteus-8.9/README.md)) |
+
+The two copies are independent; install only one. Other versions have not been tested.
+
 ## Requirements
 
 Windows with an unlocked interactive desktop, Node.js 22+, working Keil C51 and Proteus installations, and an AI client that supports local stdio MCP servers. The original development environment used Keil 5.29 and Proteus 8.13; other versions require validation. Commercial applications, libraries and vendor example projects are not distributed here.
