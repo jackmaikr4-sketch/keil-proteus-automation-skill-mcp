@@ -10,7 +10,7 @@
 | 文件 | 作用 |
 |---|---|
 | `scripts/desktop.ps1` | 修 bug：`$steps=@(if(...){$r.actions}else{$r})`，PS5.1 单对象数组展开导致 `proteus_click` 报 "Expected 1..24 actions" |
-| `C:\Users\14657\.cursor\mcp.json` | Cursor 接入 keil-mcp / proteus-mcp |
+| `%USERPROFILE%\.cursor\mcp.json` | Cursor 接入 keil-mcp / proteus-mcp |
 | `GPT-TASK-4-5.md` | 给 GPT 的任务 4/5 提示词（GPT 已完成 persistent helper，实测每次调用 0.4~0.8s） |
 | `scripts/canvas-detect.ps1` | 从截图找蓝色图纸边框(0000C0)，得到图纸像素范围 |
 | `scripts/canvas-hover.ps1` | 带互斥锁/前台检查地把鼠标移到屏幕坐标（用于核对状态栏坐标） |

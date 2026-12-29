@@ -11,6 +11,10 @@ Two local stdio MCP servers for Windows: edit C51 source, build with Keil, load 
 
 The two copies are independent; install only one. Other versions have not been tested.
 
+English Proteus menu names are recognized based on a user report; only the Chinese edition has been tested here.
+
+**Security:** a Keil project can define commands that run before and after a build, so building a project executes them. Only build projects you trust, and do not add your whole downloads folder to `allowedRoots`.
+
 ## Requirements
 
 Windows with an unlocked interactive desktop, Node.js 22+, working Keil C51 and Proteus installations, and an AI client that supports local stdio MCP servers. The original development environment used Keil 5.29 and Proteus 8.13; other versions require validation. Commercial applications, libraries and vendor example projects are not distributed here.

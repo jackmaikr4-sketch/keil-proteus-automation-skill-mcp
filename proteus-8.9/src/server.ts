@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { config, exclusive } from './common.js';
 import * as keil from './keil.js';
 import * as ui from './desktop.js';
@@ -9,7 +9,7 @@ import * as proteus from './proteus.js';
 import { expandLayout, layout, signalPairs } from './layout.js';
 const app = process.argv[2];
 if (app !== 'keil' && app !== 'proteus') throw new Error('Usage: server.js keil|proteus');
-const server = new McpServer({ name: `${app}-mcp`, version: '0.5.0' });
+const server = new McpServer({ name: `${app}-mcp`, version: '0.5.1' });
 const file = z.string().describe('Absolute file path inside configured allowedRoots');
 const pid = z.number().int().positive().optional();
 function tool(

@@ -53,7 +53,7 @@ export async function sourceReplace(
     const d = decode(buf, encoding);
     if (!oldText || d.text.split(oldText).length !== 2)
       throw new Error('Replacement must match exactly once');
-    const text = d.text.replace(oldText, newText);
+    const text = d.text.replace(oldText, () => newText);
     const bytes = iconv.encode(text, d.encoding);
     if (iconv.decode(bytes, d.encoding) !== text)
       throw new Error('Replacement cannot be represented in original encoding');

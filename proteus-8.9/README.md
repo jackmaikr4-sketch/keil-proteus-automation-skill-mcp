@@ -21,6 +21,10 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Register
 
 8.9 和 8.13 默认装在同一个文件夹，后装的会覆盖先装的，所以请以返回的 `version` 为准，不要只看路径。两个版本的 MCP 注册名相同，只注册其中一个。
 
+英文版 Proteus 的菜单名已按用户反馈加入识别，但目前只在中文版上实测过。
+
+**安全提醒**：Keil 工程可以设置编译前后自动执行的命令，编译等于运行它们。只编译自己信任的工程，不要把下载目录整个加入 `allowedRoots`。
+
 ## 与 8.13 版的区别
 
 工具名称和参数相同，用法见[根目录 README](../README.md)。本版的改动：

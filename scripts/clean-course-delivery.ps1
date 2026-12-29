@@ -35,7 +35,7 @@ foreach($net in $all | Where-Object {$_.Name -eq 'current.SDF' -and $_.Directory
 $remove=@($all | Where-Object {!$keepPaths.ContainsKey($_.FullName)})
 foreach($f in $remove){Assert-InRoot $f.FullName}
 $receipt=@{root=$root;date=(Get-Date).ToString('o');kept=@($keep.FullName);removed=@($remove.FullName);hashes=$hashes;firmwareReferences=$refs}
-$receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath 'D:\codex-学习软件mcp\artifacts\course-cleanup-receipt.json' -Encoding utf8
+$receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts\course-cleanup-receipt.json') -Encoding utf8
 foreach($f in $remove){Remove-Item -LiteralPath $f.FullName -Force}
 $dirs=@(Get-ChildItem -LiteralPath $root -Recurse -Force -Directory | Sort-Object {$_.FullName.Length} -Descending)
 foreach($dir in $dirs){Assert-InRoot $dir.FullName;if(@(Get-ChildItem -LiteralPath $dir.FullName -Force).Count -eq 0){Remove-Item -LiteralPath $dir.FullName -Force}}

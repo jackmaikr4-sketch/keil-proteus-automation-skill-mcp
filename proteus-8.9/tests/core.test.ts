@@ -5,7 +5,7 @@ import path from 'node:path';
 import iconv from 'iconv-lite';
 import { ROOT, allowed, hash, run, ARTIFACTS, id } from '../src/common.js';
 import { decode, sourceReplace, sourceRead, buildOutcome, checkArtifact } from '../src/keil.js';
-import { stateFromMenus, noDialog, property, isTestedVersion } from '../src/proteus.js';
+import { stateFromMenus, plainMenus, noDialog, property, isTestedVersion } from '../src/proteus.js';
 const testRoot = process.env.EDA_MCP_TEST_ROOT || path.join(ROOT, 'examples');
 test('build errors, warnings and missing summary are distinguished', () => {
   assert.equal(buildOutcome(0, '0 Error(s), 0 Warning(s)', false).success, true);
@@ -24,6 +24,24 @@ test('unknown simulation state is not success', () => {
   assert.equal(stateFromMenus(m(false, false)), 'stopped');
   assert.equal(stateFromMenus(m(true, true)), 'running');
   assert.equal(stateFromMenus(m(false, true)), 'paused');
+});
+test('English VSM Debugging menus and accelerator markers report the simulation state', () => {
+  const m = (pause: boolean, stop: boolean) =>
+    plainMenus([
+      { name: '&Run Simulation\tF12', enabled: !stop, command: 1, path: '', checked: false },
+      { name: '&Pause VSM Debugging', enabled: pause, command: 2, path: '', checked: false },
+      { name: 'S&top VSM Debugging', enabled: stop, command: 3, path: '', checked: false },
+    ]);
+  assert.equal(stateFromMenus(m(false, false)), 'stopped');
+  assert.equal(stateFromMenus(m(true, true)), 'running');
+  assert.equal(stateFromMenus(m(false, true)), 'paused');
+});
+test('source replacement writes dollar signs literally', async () => {
+  const f = path.join(testRoot, 'dollar.a51');
+  await fs.writeFile(f, 'WAIT: OLD\n');
+  const next = "MOV A,#'$$' ; $& $' $`";
+  await sourceReplace(f, 'OLD', next, (await sourceRead(f)).sha256);
+  assert.equal((await sourceRead(f)).text, `WAIT: ${next}\n`);
 });
 test('encoding, backup and stale edit protection on Chinese/space path', async () => {
   const dir = path.join(testRoot, '测试 source');

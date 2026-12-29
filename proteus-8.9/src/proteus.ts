@@ -28,11 +28,14 @@ type Menu = { name: string; path: string; command: number; enabled: boolean; che
 const menuPatterns = {
   find: /查找并编辑元件|Find.*Edit Component/i,
   start: /^开始仿真|^Run Simulation|^Start Simulation/i,
-  pause: /^暂停仿真|^Pause Simulation/i,
-  stop: /^停止仿真|^Stop Simulation/i,
+  pause: /^暂停仿真|^Pause (?:Simulation|VSM Debugging)/i,
+  stop: /^停止仿真|^Stop (?:Simulation|VSM Debugging)/i,
   save: /^保存工程|^Save Project/i,
 };
-export const menus = (pid?: number): Promise<Menu[]> => desktop('menus', { pid });
+// Win32 menu text keeps the & accelerator markers, which would break the name patterns.
+export const plainMenus = (m: Menu[]) => m.map((x) => ({ ...x, name: x.name.replace(/&/g, '') }));
+export const menus = async (pid?: number): Promise<Menu[]> =>
+  plainMenus(await desktop('menus', { pid }));
 export function deviceItems(s: Inspection) {
   noDialog(s);
   return s.controls

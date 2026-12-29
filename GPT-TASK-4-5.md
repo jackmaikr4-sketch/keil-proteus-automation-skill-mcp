@@ -1,6 +1,6 @@
 # 任务：常驻桌面辅助进程（第 4 项）与去掉固定等待（第 5 项）
 
-工作目录 `D:\codex-学习软件mcp`，当前版本 0.3.0。先读 `UPGRADE-REPORT-2026-12-02.md`、`src/desktop.ts`、`src/proteus.ts`、`scripts/desktop.ps1`、`tests/*.ts`。
+工作目录 仓库根目录，当前版本 0.3.0。先读 `UPGRADE-REPORT-2026-12-02.md`、`src/desktop.ts`、`src/proteus.ts`、`scripts/desktop.ps1`、`tests/*.ts`。
 
 ## 背景（实测数据）
 

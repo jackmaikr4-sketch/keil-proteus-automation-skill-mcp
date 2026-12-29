@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import type { BatchAction } from './desktop.js';
 
 const xy = z.tuple([z.number().finite(), z.number().finite()]);
